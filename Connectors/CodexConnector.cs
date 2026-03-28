@@ -1,36 +1,84 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace ConnectCLI;
 
 internal sealed class CodexConnector : CliConnectorBase
 {
+    private string? _threadId;
+
     protected override (string fileName, IReadOnlyList<string> arguments) BuildCommand(string prompt)
-        => ("codex", ["exec", "--skip-git-repo-check", "--json", prompt]);
+    {
+        var baseArgs = new List<string>
+        {
+            "--disable", "plugins",
+            "--disable", "shell_snapshot",
+            "exec"
+        };
+
+        if (!string.IsNullOrWhiteSpace(_threadId))
+        {
+            baseArgs.Add("resume");
+            baseArgs.Add("--skip-git-repo-check");
+            baseArgs.Add("--json");
+            baseArgs.Add(_threadId);
+            baseArgs.Add(prompt);
+            return ("codex", baseArgs);
+        }
+
+        baseArgs.Add("--skip-git-repo-check");
+        baseArgs.Add("--json");
+        baseArgs.Add(prompt);
+        return ("codex", baseArgs);
+    }
 
     protected override string ParseResponse(int exitCode, string stdout, string stderr)
     {
-        var reply = ExtractCodexAgentMessage(stdout);
+        CaptureThreadId(stdout);
+
+        var reply = ExtractAgentMessage(stdout);
         if (!string.IsNullOrWhiteSpace(reply))
         {
             return reply;
         }
 
-        if (!string.IsNullOrWhiteSpace(stderr))
-        {
-            return stderr;
-        }
-
-        return exitCode == 0 ? string.Empty : "Codex CLI çıktı üretmeden başarısız oldu.";
+        return base.ParseResponse(exitCode, stdout, stderr);
     }
 
-    private static string ExtractCodexAgentMessage(string jsonl)
+    private void CaptureThreadId(string jsonl)
     {
-        string lastMessage = string.Empty;
-        var lines = jsonl.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        if (!string.IsNullOrWhiteSpace(_threadId))
+        {
+            return;
+        }
 
-        foreach (var line in lines)
+        foreach (var line in GetLines(jsonl))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+
+                if (root.TryGetProperty("thread_id", out var threadIdProp))
+                {
+                    var value = threadIdProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(value))
+                    {
+                        _threadId = value;
+                        return;
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+    }
+
+    private static string ExtractAgentMessage(string jsonl)
+    {
+        var lastMessage = string.Empty;
+
+        foreach (var line in GetLines(jsonl))
         {
             try
             {
@@ -57,11 +105,12 @@ internal sealed class CodexConnector : CliConnectorBase
             }
             catch (JsonException)
             {
-                // JSON olmayan satırları yok say.
             }
         }
 
         return lastMessage.Trim();
     }
-}
 
+    private static IEnumerable<string> GetLines(string content)
+        => content.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+}

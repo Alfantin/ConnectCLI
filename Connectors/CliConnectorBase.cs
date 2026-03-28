@@ -1,9 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
-using System.Threading.Tasks;
 
 namespace ConnectCLI;
 
@@ -30,11 +27,17 @@ internal abstract class CliConnectorBase
             return stderr;
         }
 
-        return exitCode == 0 ? string.Empty : "CLI çıktı üretmeden başarısız oldu.";
+        return exitCode == 0 ? string.Empty : "CLI failed without output.";
     }
 
     private static async Task<(int exitCode, string stdout, string stderr)> RunProcess(string fileName, IReadOnlyList<string> arguments)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            var psCommand = BuildPowerShellCommand(fileName, arguments);
+            return await RunProcessCore("powershell", ["-NoLogo", "-Command", psCommand]);
+        }
+
         try
         {
             return await RunProcessCore(fileName, arguments);
@@ -89,4 +92,3 @@ internal abstract class CliConnectorBase
         return string.Join(" ", parts);
     }
 }
-
